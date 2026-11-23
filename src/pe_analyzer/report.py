@@ -41,6 +41,21 @@ def render_text(report: dict[str, Any]) -> str:
             lines.append(f"  {library['dll']}: {rendered_symbols}")
     else:
         lines.append("  (none found)")
+    lines.extend(["", "Exports:"])
+    exports = report["exports"]
+    if exports["symbols"]:
+        if exports["dll_name"]:
+            lines.append(f"  DLL name: {exports['dll_name']}")
+        for symbol in exports["symbols"]:
+            names = ", ".join(symbol["names"]) or "(ordinal only)"
+            target = (
+                f"forwarder {symbol['forwarder']}"
+                if symbol["forwarder"]
+                else f"RVA {symbol['rva']}"
+            )
+            lines.append(f"  ordinal #{symbol['ordinal']}  {names} -> {target}")
+    else:
+        lines.append("  (none found)")
     lines.extend(["", "Potential findings:"])
     if report["findings"]:
         for finding in report["findings"]:

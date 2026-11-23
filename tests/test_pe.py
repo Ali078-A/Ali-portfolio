@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from pe_analyzer import PEFormatError, analyze_pe
 
-from .pe_fixture import minimal_pe, pe_with_import
+from .pe_fixture import minimal_pe, pe_with_exports, pe_with_import
 
 
 class AnalyzePETests(unittest.TestCase):
@@ -34,6 +34,26 @@ class AnalyzePETests(unittest.TestCase):
 
         self.assertEqual(report["imports"][0]["dll"], "KERNEL32.dll")
         self.assertEqual(report["imports"][0]["symbols"], [{"kind": "name", "hint": 7, "name": "ExitProcess"}])
+
+    def test_reports_named_and_forwarded_exports(self):
+        report = self.analyze_bytes(pe_with_exports())
+
+        self.assertEqual(report["exports"]["dll_name"], "sample.dll")
+        self.assertEqual(report["exports"]["ordinal_base"], 5)
+        self.assertEqual(
+            report["exports"]["symbols"],
+            [
+                {"ordinal": 5, "names": ["OpenThing"], "rva": "0x1000", "forwarder": None},
+                {"ordinal": 6, "names": [], "rva": "0x1170", "forwarder": "OTHER.Func"},
+            ],
+        )
+
+    def test_rejects_export_name_ordinal_outside_function_table(self):
+        content = bytearray(pe_with_exports())
+        content[0x34C:0x34E] = (2).to_bytes(2, "little")
+
+        with self.assertRaisesRegex(PEFormatError, "outside the function table"):
+            self.analyze_bytes(bytes(content))
 
     def test_flags_writable_executable_section(self):
         report = self.analyze_bytes(minimal_pe(section_characteristics=0xE0000020))

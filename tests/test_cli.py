@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from .pe_fixture import minimal_pe
+from .pe_fixture import minimal_pe, pe_with_exports
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +29,22 @@ class CLITests(unittest.TestCase):
             )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(completed.stdout)["headers"]["machine"], "x86")
+
+    def test_text_output_includes_export_names_and_forwarders(self):
+        with tempfile.TemporaryDirectory() as directory:
+            input_path = Path(directory) / "sample.dll"
+            input_path.write_bytes(pe_with_exports())
+            completed = subprocess.run(
+                [sys.executable, "-m", "pe_analyzer", str(input_path)],
+                cwd=ROOT,
+                env=TEST_ENV,
+                text=True,
+                capture_output=True,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("ordinal #5  OpenThing -> RVA 0x1000", completed.stdout)
+        self.assertIn("ordinal #6  (ordinal only) -> forwarder OTHER.Func", completed.stdout)
 
     def test_html_escapes_input_path(self):
         with tempfile.TemporaryDirectory(prefix="sample&") as directory:

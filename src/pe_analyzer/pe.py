@@ -41,6 +41,8 @@ SECTION_CHARACTERISTICS = {
 MAX_SECTIONS = 96
 MAX_IMPORT_DESCRIPTORS = 4096
 MAX_TOTAL_IMPORT_THUNKS = 65536
+MAX_EXPORT_FUNCTIONS = 65536
+MAX_EXPORT_NAMES = 65536
 
 
 def _require(data: bytes, offset: int, size: int, label: str) -> None:
@@ -233,6 +235,80 @@ def analyze_pe(path: str | Path) -> dict[str, Any]:
             if not terminated:
                 raise PEFormatError("import directory has no terminating descriptor")
 
+    exports: dict[str, Any] = {"dll_name": None, "ordinal_base": None, "symbols": []}
+    if directories:
+        export_rva, export_size = directories[0]
+        if export_rva or export_size:
+            if not export_rva or not export_size:
+                raise PEFormatError("incomplete export directory entry")
+            export_offset = rva_to_offset(export_rva, "export directory")
+            if export_size < 40:
+                raise PEFormatError("export directory is truncated")
+            _require(data, export_offset, 40, "export directory")
+            (
+                _,
+                _,
+                _,
+                _,
+                export_name_rva,
+                ordinal_base,
+                function_count,
+                name_count,
+                functions_rva,
+                names_rva,
+                name_ordinals_rva,
+            ) = struct.unpack_from("<IIHHIIIIIII", data, export_offset)
+            if function_count > MAX_EXPORT_FUNCTIONS:
+                raise PEFormatError(f"export function count exceeds safety limit ({MAX_EXPORT_FUNCTIONS})")
+            if name_count > MAX_EXPORT_NAMES:
+                raise PEFormatError(f"export name count exceeds safety limit ({MAX_EXPORT_NAMES})")
+
+            export_name = (
+                _cstring(data, rva_to_offset(export_name_rva, "export DLL name"), "export DLL name")
+                if export_name_rva
+                else None
+            )
+            symbol_names: list[list[str]] = [[] for _ in range(function_count)]
+            for index in range(name_count):
+                name_offset = rva_to_offset(names_rva + index * 4, "export name pointer")
+                name_rva = _u32(data, name_offset, "export name pointer")
+                ordinal_offset = rva_to_offset(name_ordinals_rva + index * 2, "export name ordinal")
+                function_index = _u16(data, ordinal_offset, "export name ordinal")
+                if function_index >= function_count:
+                    raise PEFormatError("export name ordinal is outside the function table")
+                symbol_names[function_index].append(
+                    _cstring(data, rva_to_offset(name_rva, "export name"), "export name")
+                )
+
+            symbols: list[dict[str, Any]] = []
+            for index in range(function_count):
+                function_offset = rva_to_offset(functions_rva + index * 4, "export address")
+                function_rva = _u32(data, function_offset, "export address")
+                if function_rva == 0:
+                    continue
+                forwarder = None
+                if export_rva <= function_rva < export_rva + export_size:
+                    forwarder_length = min(4096, export_rva + export_size - function_rva)
+                    forwarder = _cstring(
+                        data,
+                        rva_to_offset(function_rva, "export forwarder"),
+                        "export forwarder",
+                        max_length=forwarder_length,
+                    )
+                symbols.append(
+                    {
+                        "ordinal": ordinal_base + index,
+                        "names": symbol_names[index],
+                        "rva": f"0x{function_rva:x}",
+                        "forwarder": forwarder,
+                    }
+                )
+            exports = {
+                "dll_name": export_name,
+                "ordinal_base": ordinal_base,
+                "symbols": symbols,
+            }
+
     mitigations = {
         "aslr": bool(dll_characteristics & 0x0040),
         "dep": bool(dll_characteristics & 0x0100),
@@ -298,6 +374,7 @@ def analyze_pe(path: str | Path) -> dict[str, Any]:
         },
         "sections": sections,
         "imports": imports,
+        "exports": exports,
         "mitigations": mitigations,
         "findings": findings,
         "limitations": [

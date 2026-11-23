@@ -40,3 +40,33 @@ def pe_with_import():
     struct.pack_into("<H", data, 0x360, 7)
     data[0x362:0x36E] = b"ExitProcess\0"
     return bytes(data)
+
+
+def pe_with_exports():
+    data = bytearray(minimal_pe())
+    optional = 0x98
+    struct.pack_into("<II", data, optional + 96, 0x1100, 0x100)
+    # Export directory at RVA 0x1100.
+    struct.pack_into(
+        "<IIHHIIIIIII",
+        data,
+        0x300,
+        0,
+        0,
+        0,
+        0,
+        0x1128,
+        5,
+        2,
+        1,
+        0x1140,
+        0x1148,
+        0x114C,
+    )
+    data[0x328 : 0x328 + len(b"sample.dll\0")] = b"sample.dll\0"
+    struct.pack_into("<II", data, 0x340, 0x1000, 0x1170)
+    struct.pack_into("<I", data, 0x348, 0x1160)
+    struct.pack_into("<H", data, 0x34C, 0)
+    data[0x360 : 0x360 + len(b"OpenThing\0")] = b"OpenThing\0"
+    data[0x370 : 0x370 + len(b"OTHER.Func\0")] = b"OTHER.Func\0"
+    return bytes(data)
